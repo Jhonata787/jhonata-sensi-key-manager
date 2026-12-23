@@ -2,7 +2,7 @@
 /* Testes de integração reais: sobem o servidor HTTP e exercitam as rotas. */
 process.removeAllListeners('warning');
 const fs = require('fs'), os = require('os'), path = require('path'), assert = require('assert');
-const { createApp } = require('../server/index');
+const { createApp } = process.env.TARGET === 'worker' ? require('./worker-harness') : require('../server/index');
 const DAY = 86400000; let t = Date.UTC(2026, 11, 22, 12); let pass = 0, fail = 0;
 const ok = (n, f) => Promise.resolve().then(f).then(() => { pass++; console.log('  ok  ' + n); }, e => { fail++; console.log('FALHA ' + n + ' → ' + e.message); });
 
@@ -21,7 +21,7 @@ const ok = (n, f) => Promise.resolve().then(f).then(() => { pass++; console.log(
   await ok('rotas admin exigem login', async () => { for (const p of ['/api/admin/stats', '/api/admin/keys', '/api/admin/accounts', '/api/admin/history', '/api/admin/log', '/api/admin/me']) assert.equal((await api('GET', p)).s, 401, p); assert.equal((await api('POST', '/api/admin/keys', { days: 1 })).s, 401); });
   await ok('login: senha errada recusada', async () => { assert.equal((await login('errada')).s, 401); });
   await ok('login: senha correta cria sessão HttpOnly', async () => { const r = await login('Senha-Teste-1'); assert.equal(r.s, 200); assert(/HttpOnly/.test(r.h.get('set-cookie'))); assert.equal((await api('GET', '/api/admin/me')).j.role, 'DESENVOLVEDOR'); });
-  await ok('senha do admin guardada só como hash', async () => { const row = A.db.get('SELECT pass_hash FROM admin'); assert(/^scrypt\$/.test(row.pass_hash)); assert(!JSON.stringify(A.db.all('SELECT * FROM admin_log')).includes('Senha-Teste-1')); });
+  await ok('senha do admin guardada só como hash', async () => { const row = A.db.get('SELECT pass_hash FROM admin'); assert(/^(scrypt|pbkdf2)\$/.test(row.pass_hash)); assert(!JSON.stringify(A.db.all('SELECT * FROM admin_log')).includes('Senha-Teste-1')); });
   await ok('mutação sem cabeçalho X-Requested-With é bloqueada', async () => { const r = await fetch(base() + '/api/admin/keys', { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: '{"days":1}' }); assert.equal(r.status, 403); });
   await ok('geração: KEYs únicas, formato e quantidade', async () => { const r = await api('POST', '/api/admin/keys', { days: 30, count: 50 }); assert.equal(r.s, 201); const set = new Set(r.j.keys.map(k => k.code)); assert.equal(set.size, 50); r.j.keys.forEach(k => assert(/^JSEN(-[0-9A-Z]{4}){5}$/.test(k.code) || /^JSEN-([0-9A-Z]{4}-){3}[0-9A-Z]{4}$/.test(k.code), k.code)); });
   await ok('duração inválida recusada', async () => { assert.equal((await api('POST', '/api/admin/keys', { days: 0 })).s, 400); assert.equal((await api('POST', '/api/admin/keys', { days: 'abc' })).s, 400); });

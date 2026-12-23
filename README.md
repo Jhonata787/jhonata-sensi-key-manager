@@ -29,7 +29,9 @@ Na primeira subida, se ainda não existe administrador, ele é criado a partir d
 SQLite em `DATA_DIR/keymanager.db` (WAL). Tabelas: `admin`, `sessions`, `accounts`, `keys`, `key_events`, `admin_log`, `account_data`. Faça backup copiando a pasta `DATA_DIR` inteira (banco **e** `secret.key`).
 
 ## Hospedar
-GitHub Pages **não** serve (não roda Node). Opções: Render (`render.yaml`/`Dockerfile`), Fly.io, Railway, VPS. Precisa de **HTTPS** e **disco persistente** em `DATA_DIR`.
+GitHub Pages **não** serve (não roda Node). Opções:
+- **Grátis: Cloudflare Workers + D1** — passo a passo em [`docs/CLOUDFLARE.md`](docs/CLOUDFLARE.md) (código em `worker/`; deploy ainda não testado na Cloudflare real).
+- Render (`render.yaml`/`Dockerfile`), Fly.io, Railway ou VPS rodando `server/` (precisa de **HTTPS** e **disco persistente** em `DATA_DIR`).
 
 ## Ligar ao app
 Painel → **Ajustes → Conectar o aplicativo** mostra o endereço. No app: **Minha KEY → Servidor de KEYs**. Detalhes no repositório do app: `docs/KEY-INTEGRACAO.md`.
@@ -43,6 +45,7 @@ scrypt para a senha · sessão com token aleatório (hash no banco), cookie Http
 ## Testes
 ```bash
 npm test                                   # 46 testes de integração (servidor HTTP real, relógio controlado)
+npm run test:worker                        # os mesmos 46 testes contra o Worker (D1 simulado)
 PLAYWRIGHT_PATH=... node tests/e2e-panel.js # painel em Chrome headless
 ```
 O teste app ↔ servidor fica no repositório do app: `tests/e2e-key.js`.

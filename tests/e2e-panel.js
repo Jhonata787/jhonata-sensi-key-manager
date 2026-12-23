@@ -3,7 +3,7 @@
 process.removeAllListeners('warning');
 const fs = require('fs'), os = require('os'), path = require('path'), assert = require('assert');
 const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
-const { createApp } = require('../server/index');
+const { createApp } = process.env.TARGET === 'worker' ? require('./worker-harness') : require('../server/index');
 (async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kme-')), A = createApp({ dataDir: dir, port: 0, quiet: true, adminPassword: 'Senha-Teste-1' }); const port = await A.start();
   const b = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox'] }), pg = await b.newPage({ viewport: { width: 390, height: 800 } }); const errs = []; pg.on('pageerror', e => errs.push(e.message)); pg.on('console', m => m.type() === 'error' && !/401/.test(m.text()) && errs.push(m.text()));

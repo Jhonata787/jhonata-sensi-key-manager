@@ -1,0 +1,15 @@
+{
+  // JHÔNATA SENSI — KEY MANAGER no Cloudflare Workers (grátis). Deploy: veja docs/CLOUDFLARE.md
+  "name": "jhonata-sensi-key-manager",
+  "main": "worker/index.js",
+  "compatibility_date": "2025-09-01",
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  // Banco D1. Se o deploy não criar sozinho, rode: npx wrangler d1 create jhonata-sensi-keys  e cole o database_id abaixo.
+  "d1_databases": [{ "binding": "DB", "database_name": "jhonata-sensi-keys" }],
+  "triggers": { "crons": ["17 5 * * *"] },
+  "vars": {
+    // Origem(ns) do app liberadas por CORS, separadas por vírgula. Ex.: "https://jhonata787.github.io"
+    "APP_ORIGINS": "https://jhonata787.github.io"
+  }
+  // Segredos (NÃO ficam neste arquivo): npx wrangler secret put ADMIN_PASSWORD  e  npx wrangler secret put SECRET
+}
