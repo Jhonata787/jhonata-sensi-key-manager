@@ -1,0 +1,16 @@
+# Render.com: "New → Blueprint" apontando para este repositório.
+# Disco persistente exige plano pago; sem ele o banco some a cada deploy.
+services:
+  - type: web
+    name: jhonata-sensi-key-manager
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    disk: { name: data, mountPath: /data, sizeGB: 1 }
+    envVars:
+      - { key: NODE_ENV, value: production }
+      - { key: TRUST_PROXY, value: "1" }
+      - { key: DATA_DIR, value: /data }
+      - { key: ADMIN_PASSWORD, sync: false }
+      - { key: SECRET, generateValue: true }
+      - { key: APP_ORIGINS, sync: false }

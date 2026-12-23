@@ -1,0 +1,12 @@
+{
+  "name": "jhonata-sensi-key-manager",
+  "version": "1.0.0",
+  "description": "JHÔNATA SENSI — KEY MANAGER: API de ativação por KEY e painel administrativo",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node tests/run.js"
+  }
+}
