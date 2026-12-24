@@ -1,7 +1,7 @@
 /* JHÔNATA SENSI — KEY MANAGER · Cloudflare Worker (API + painel estático) com banco D1. */
 import * as S from './security.js';
 import { create as createService } from './service.js';
-import { SCHEMA } from './schema.js';
+import { SCHEMA, migrate } from './schema.js';
 
 const SEC = { 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Cross-Origin-Opener-Policy': 'same-origin', 'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
   'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" };
@@ -37,7 +37,7 @@ const ready = new WeakMap(); /* por binding DB: esquema aplicado 1x por instânc
 async function init(env) {
   if (ready.has(env.DB)) return ready.get(env.DB);
   const p = (async () => {
-    await env.DB.batch(SCHEMA.map(q => env.DB.prepare(q)));
+    await env.DB.batch(SCHEMA.map(q => env.DB.prepare(q))); await migrate(env.DB);
     if (!env.SECRET || String(env.SECRET).length < 32) throw httpErr(500, 'Servidor sem SECRET (32+ caracteres). Cadastre o segredo SECRET no Cloudflare.');
     return { vault: await S.makeVault(String(env.SECRET)) };
   })();
@@ -52,7 +52,7 @@ async function handle(request, env) {
 
   function corsHeaders() {
     const o = request.headers.get('origin'); if (!o) return {};
-    if (origins.includes('*') || origins.includes(o)) return { 'Access-Control-Allow-Origin': origins.includes('*') ? '*' : o, 'Vary': 'Origin', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS', 'Access-Control-Max-Age': '600' };
+    if (origins.includes('*') || origins.includes(o)) return { 'Access-Control-Allow-Origin': origins.includes('*') ? '*' : o, 'Vary': 'Origin', 'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Install-Id', 'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS', 'Access-Control-Max-Age': '600' };
     return null;
   }
   if (path === '/api/health') return json(200, { ok: true, name: 'jhonata-sensi-key-manager', runtime: 'cloudflare-worker', time: now() }, corsHeaders() || {});
@@ -98,10 +98,12 @@ async function handle(request, env) {
     if (p === '/me') return json(200, { role: 'DESENVOLVEDOR', name: 'Jhônata', system: 'JHÔNATA SENSI', area: 'Administração de Keys', serverTime: now(), sessionExpires: s.expires_at });
     if (p === '/stats') return json(200, await svc.stats());
     if (p === '/keys' && request.method === 'GET') return json(200, await svc.listKeys(q));
-    if (p === '/keys' && request.method === 'POST') { const b = await readBody(4096); return json(201, { keys: await svc.createKeys(b, addr) }); }
+    if (p === '/keys' && request.method === 'POST') { const b = await readBody(400000); return json(201, { keys: await svc.createKeys(b, addr) }); }
     let m;
-    if ((m = /^\/keys\/(\d+)\/(reveal|revoke|unrevoke|renew|duration|assign)$/.exec(p)) && request.method === 'POST') {
-      const id = +m[1], b = await readBody(2048);
+    if ((m = /^\/keys\/(\d+)\/(reveal|revoke|unrevoke|renew|duration|assign|devices|profile)$/.exec(p)) && request.method === 'POST') {
+      const id = +m[1], b = await readBody(m[2] === 'profile' ? 400000 : 2048);
+      if (m[2] === 'devices') return json(200, await svc.setDeviceLimit(id, b.max, addr));
+      if (m[2] === 'profile') return json(200, await svc.setProfile({ keyId: id }, b, addr));
       if (m[2] === 'reveal') return json(200, { code: await svc.revealKey(id, addr) });
       if (m[2] === 'revoke') return json(200, await svc.revoke(id, addr));
       if (m[2] === 'unrevoke') return json(200, await svc.unrevoke(id, addr));
@@ -115,6 +117,15 @@ async function handle(request, env) {
       const b = await readBody(2048);
       if (m[2] === 'renew') return json(200, await svc.renewAccount(m[1], b.days, addr));
       return json(201, await svc.grant(m[1], b, addr));
+    }
+    if ((m = /^\/accounts\/(JS-[0-9A-Z]{5}-[0-9A-Z]{5})\/profile$/.exec(p))) {
+      if (request.method === 'GET') return json(200, await svc.getProfile({ accountId: m[1] }));
+      if (request.method === 'POST') return json(200, await svc.setProfile({ accountId: m[1] }, await readBody(400000), addr));
+    }
+    if ((m = /^\/accounts\/(JS-[0-9A-Z]{5}-[0-9A-Z]{5})\/devices\/(\d+)\/unlink$/.exec(p)) && request.method === 'POST') { await readBody(512); return json(200, await svc.unlinkDevice(m[1], m[2], addr)); }
+    if ((m = /^\/avatar\/(account|key)\/([A-Z0-9-]+)$/.exec(p)) && request.method === 'GET') {
+      const a = await svc.avatarOf(m[1] === 'account' ? { accountId: m[2] } : { keyId: +m[2] }); if (!a) return new Response(null, { status: 404 });
+      return new Response(Uint8Array.from(atob(a.b64), c => c.charCodeAt(0)), { headers: { 'Content-Type': a.mime, 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff' } });
     }
     if (p === '/history') return json(200, await svc.history(q));
     if (p === '/log') return json(200, await svc.adminLog(q));
@@ -131,21 +142,25 @@ async function handle(request, env) {
 
   /* ---------------- aplicativo ---------------- */
   async function app(p) {
+    try { return await appInner(p); }
+    catch (e) { const ch = corsHeaders() || {}, st = e.status || 500; if (st === 500) console.error('[erro]', e && e.stack || e); return json(st, { error: st === 500 && !e.status ? 'Erro interno no servidor.' : e.message, code: e.code }, ch); }
+  }
+  async function appInner(p) {
     const addr = ipOf(), ch = corsHeaders(); if (ch === null) return json(403, { error: 'Origem não permitida.' });
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: ch });
     const wrap = r => { Object.keys(ch).forEach(k => r.headers.set(k, ch[k])); return r; };
     const actLim = limiter(db, 'act', 10, 10 * 60000, 10 * 60000, now), regLim = limiter(db, 'reg', 10, 60 * 60000, 60 * 60000, now), recLim = limiter(db, 'rec', 5, 30 * 60000, 60 * 60000, now);
     if (p === '/register' && request.method === 'POST') {
       if (await regLim.check(addr)) return wrap(json(429, { error: 'Muitas contas criadas deste aparelho. Tente mais tarde.' }));
-      await regLim.hit(addr); return wrap(json(201, await svc.register(await readBody(2048))));
+      await regLim.hit(addr); return wrap(json(201, await svc.register(await readBody(2048), request.headers.get('x-install-id'), request.headers.get('user-agent'))));
     }
     if (p === '/recover' && request.method === 'POST') {
       if (await recLim.check(addr)) return wrap(json(429, { error: 'Muitas tentativas. Aguarde.' }));
-      const b = await readBody(2048), r = await svc.recover(b.accountId, b.recovery);
+      const b = await readBody(2048), r = await svc.recover(b.accountId, b.recovery, request.headers.get('x-install-id'), request.headers.get('user-agent'));
       if (!r) { await recLim.hit(addr); return wrap(json(401, { error: 'ID da conta ou código de recuperação incorreto.' })); }
       await recLim.reset(addr); return wrap(json(200, Object.assign(r, { access: await svc.statusOf(r.accountId) })));
     }
-    const acc = await svc.authAccount(request.headers.get('authorization')); if (!acc) return wrap(json(401, { error: 'Conta não reconhecida.' }));
+    const acc = await svc.authAccount(request.headers.get('authorization'), request.headers.get('x-install-id'), request.headers.get('user-agent')); if (!acc) return wrap(json(401, { error: 'Conta não reconhecida.' }));
     if (p === '/status') { const b = request.method === 'POST' ? await readBody(1024) : {}; await svc.touch(acc, b); return wrap(json(200, { nickname: acc.nickname, access: await svc.statusOf(acc.id) })); }
     if (p === '/activate' && request.method === 'POST') {
       if (await actLim.check(acc.id)) return wrap(json(429, { ok: false, code: 'rate', error: 'Muitas tentativas. Aguarde alguns minutos.' }));
@@ -155,6 +170,11 @@ async function handle(request, env) {
     }
     if (p === '/recovery' && request.method === 'POST') return wrap(json(200, { recovery: await svc.rotateRecovery(acc) }));
     if (p === '/profile' && request.method === 'POST') { const b = await readBody(1024); await svc.setNickname(acc, b.nickname); return wrap(json(200, { ok: true })); }
+    if (p === '/avatar' && request.method === 'GET') {
+      const a = await svc.avatarOf({ accountId: acc.id }); if (!a) return wrap(json(404, { error: 'Sem foto.' }));
+      return wrap(json(200, { ver: a.ver, avatar: 'data:' + a.mime + ';base64,' + a.b64 }));
+    }
+    if (p === '/stats' && request.method === 'PUT') return wrap(json(200, await svc.saveStats(acc, await readBody(8192))));
     if (p === '/data' && request.method === 'PUT') return wrap(json(200, await svc.saveData(acc, await readBody(2.5 * 1048576))));
     if (p === '/data' && request.method === 'GET') return wrap(json(200, (await svc.loadData(acc)) || { data: null }));
     throw httpErr(404, 'Rota não encontrada.');
@@ -168,7 +188,7 @@ async function handle(request, env) {
 export default {
   async fetch(request, env) {
     try { return await handle(request, env); }
-    catch (e) { const st = e.status || 500; if (st === 500) console.error('[erro]', e && e.stack || e); return json(st, { error: st === 500 && !e.status ? 'Erro interno no servidor.' : e.message }); }
+    catch (e) { const st = e.status || 500; if (st === 500) console.error('[erro]', e && e.stack || e); return json(st, { error: st === 500 && !e.status ? 'Erro interno no servidor.' : e.message, code: e.code }); }
   },
   /* limpeza diária opcional (cron): sessões vencidas e limites antigos */
   async scheduled(event, env) { const t = Date.now(); await env.DB.batch([env.DB.prepare('DELETE FROM sessions WHERE expires_at<?').bind(t), env.DB.prepare('DELETE FROM rate WHERE until<? AND first<?').bind(t, t - 3600000)]); }

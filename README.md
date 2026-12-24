@@ -52,3 +52,12 @@ O teste app ↔ servidor fica no repositório do app: `tests/e2e-key.js`.
 
 ## Limites
 Revelar KEY exige o `SECRET`; perdeu, as KEYs antigas continuam válidas mas não podem ser exibidas. Um app web estático pode ser alterado por quem controla o aparelho; o controle real é o status no servidor.
+
+## 2.0 — painel novo, aparelhos por KEY e perfis
+
+- **Painel redesenhado** (login, dashboard com gráficos, gerar KEY, central de KEYs, usuários, renovações, histórico em linha do tempo, configurações), responsivo.
+- **Limite de dispositivos por KEY** (1 a 20), controlado no servidor com identificador de instalação (`X-Install-Id`, aleatório e persistente no app). O painel lista os aparelhos, desvincula e altera o limite; tudo vai ao histórico.
+- **Perfil do usuário** (nome + foto) criado junto com a KEY ou editado depois; chega ao app por consulta ao servidor. Upload validado (PNG/JPEG/WebP, assinatura do arquivo, até 200 KB; o painel reduz a foto para 256 px).
+- **Estatísticas** reais enviadas pelo app e exibidas no painel.
+- Nova versão roda no **Cloudflare Worker** (`worker/`). O servidor Node em `server/` é a versão 1.x e **não** tem aparelhos/perfis; use o Worker.
+- Testes: `npm test` (Worker: 46 + 15 testes) e `node tests/e2e-panel.js` (Chrome headless).
